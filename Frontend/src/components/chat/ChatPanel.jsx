@@ -17,15 +17,23 @@ export function ChatPanel({ contractId, onLocate, onClose, className }) {
   const chat = useChat(contractId)
   const [draft, setDraft] = useState('')
   const listRef = useRef(null)
+  const shouldStickToBottom = useRef(true)
 
   const ready = chat.indexStatus === 'ready'
   const preparing = chat.indexStatus === 'indexing' || chat.indexStatus === 'not_indexed'
 
-  // Keep the newest message in view.
+  // Follow new chunks while the reader is already near the end. If they scroll
+  // up to reread a citation, leave their position alone until they return.
   useEffect(() => {
     const list = listRef.current
-    if (list) list.scrollTop = list.scrollHeight
-  }, [chat.messages.length, chat.sending])
+    if (list && shouldStickToBottom.current) list.scrollTop = list.scrollHeight
+  }, [chat.messages])
+
+  const handleScroll = () => {
+    const list = listRef.current
+    if (!list) return
+    shouldStickToBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 96
+  }
 
   const submit = async (text = draft) => {
     if (!ready) return
@@ -45,20 +53,21 @@ export function ChatPanel({ contractId, onLocate, onClose, className }) {
     <section
       aria-label="Ask the document"
       className={cn(
-        'flex flex-col overflow-hidden rounded-lg border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900',
+        'flex flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm dark:border-stone-800 dark:bg-stone-900 dark:shadow-black/10',
         className,
       )}
     >
-      <header className="flex items-center justify-between gap-2 border-b border-stone-200 px-4 py-3 dark:border-stone-800">
+      <header className="flex items-center justify-between gap-3 border-b border-stone-200 px-4 py-3.5 dark:border-stone-800">
         <div className="flex min-w-0 items-center gap-2">
           <MessageSquareText className="h-4 w-4 shrink-0 text-accent-700 dark:text-accent-400" aria-hidden="true" />
           <div className="min-w-0">
             <h2 className="text-sm font-semibold">Ask the document</h2>
+            <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">Answers grounded in this contract</p>
           </div>
         </div>
         <div className="flex items-center gap-1">
           {chat.messages.length > 0 && (
-            <Button variant="ghost" size="sm" onClick={chat.clear} title="Clear the conversation">
+            <Button variant="ghost" size="sm" onClick={chat.clear} disabled={chat.sending} title="Clear the conversation">
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="sr-only">Clear conversation</span>
             </Button>
@@ -72,7 +81,7 @@ export function ChatPanel({ contractId, onLocate, onClose, className }) {
         </div>
       </header>
 
-      <div ref={listRef} className="flex-1 space-y-4 overflow-y-auto px-4 py-4" aria-live="polite">
+      <div ref={listRef} onScroll={handleScroll} className="flex-1 space-y-4 overflow-y-auto px-4 py-4" aria-live="off">
         {chat.loading && !chat.indexStatus && (
           <div className="flex justify-center py-8">
             <Spinner label="Loading the conversation" />
@@ -114,9 +123,9 @@ export function ChatPanel({ contractId, onLocate, onClose, className }) {
         ))}
 
         {chat.sending && (
-          <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400" role="status">
-            <Spinner label="Searching the document" />
-            Searching the document…
+          <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400" role="status" aria-live="polite">
+            <Spinner label={chat.streamStarted ? 'Generating an answer' : 'Searching the document'} />
+            {chat.streamStarted ? 'Writing an answer…' : 'Searching the document…'}
           </div>
         )}
       </div>
@@ -128,7 +137,7 @@ export function ChatPanel({ contractId, onLocate, onClose, className }) {
       )}
 
       <form
-        className="flex items-end gap-2 border-t border-stone-200 p-3 dark:border-stone-800"
+        className="flex items-end gap-2 border-t border-stone-200 bg-stone-50/70 p-3 dark:border-stone-800 dark:bg-stone-950/40"
         onSubmit={(event) => {
           event.preventDefault()
           submit()

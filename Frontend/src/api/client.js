@@ -228,6 +228,135 @@ async function request(path, { auth = true, retried = false, ...options } = {}) 
   }
 }
 
+function parseServerEvent(block) {
+  let event = 'message'
+  const data = []
+
+  for (const line of block.split(/\r?\n/)) {
+    if (line.startsWith('event:')) event = line.slice(6).trim()
+    else if (line.startsWith('data:')) data.push(line.slice(5).trimStart())
+  }
+
+  if (!data.length) return null
+  try {
+    return { event, data: JSON.parse(data.join('\n')) }
+  } catch {
+    throw new ApiError('The chat response could not be read.')
+  }
+}
+
+async function consumeChatStream(contractId, message, { onToken, signal } = {}) {
+  let response
+  try {
+    const headers = { 'Content-Type': 'application/json' }
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`
+    response = await fetch(
+      `${API_BASE_URL}/contracts/${encodeURIComponent(contractId)}/chat/stream`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ message }),
+        credentials: 'include',
+        signal,
+      },
+    )
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error
+    throw new ApiError(OFFLINE_MESSAGE, { isNetwork: true })
+  }
+
+  if (!response.ok) {
+    const data = parseJson(await response.text())
+    const detail = extractDetail(data)
+    throw new ApiError(messageForStatus(response.status, detail), {
+      status: response.status,
+      detail,
+    })
+  }
+  if (!response.body) throw new ApiError('This browser cannot read the streamed response.')
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  const handleBlock = (block) => {
+    if (!block.trim()) return null
+    const event = parseServerEvent(block)
+    if (!event) return null
+    if (event.event === 'token') {
+      if (event.data.text) onToken?.(event.data.text)
+      return null
+    }
+    if (event.event === 'complete') return event.data.reply
+    if (event.event === 'error') {
+      const detail = event.data.detail || 'The response could not be completed.'
+      throw new ApiError(detail, { detail })
+    }
+    return null
+  }
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+
+      let boundary
+      while ((boundary = buffer.match(/\r?\n\r?\n/))) {
+        const index = boundary.index
+        const block = buffer.slice(0, index)
+        buffer = buffer.slice(index + boundary[0].length)
+        const reply = handleBlock(block)
+        if (reply) {
+          await reader.cancel()
+          return reply
+        }
+      }
+    }
+
+    buffer += decoder.decode()
+    if (buffer.trim()) {
+      const reply = handleBlock(buffer)
+      if (reply) return reply
+    }
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error
+    if (error instanceof ApiError) throw error
+    throw new ApiError('The chat response was interrupted. Please try again.', {
+      isNetwork: true,
+    })
+  } finally {
+    reader.releaseLock()
+  }
+
+  throw new ApiError('The chat response was interrupted before it was saved.', {
+    isNetwork: true,
+  })
+}
+
+async function streamChat(contractId, message, options = {}) {
+  try {
+    return await consumeChatStream(contractId, message, options)
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error
+    if (error?.status !== 401) throw error
+
+    try {
+      await refreshSession()
+    } catch {
+      expireSession()
+      throw error
+    }
+
+    try {
+      return await consumeChatStream(contractId, message, options)
+    } catch (retryError) {
+      if (retryError?.status === 401) expireSession()
+      throw retryError
+    }
+  }
+}
+
 /**
  * Upload a single file. Uses XMLHttpRequest rather than fetch because fetch
  * cannot report upload progress.
@@ -359,6 +488,9 @@ export const api = {
   /** Ask a question. Resolves with { question, answer }; answers cite passages as [P#]. */
   sendChat: (contractId, message, signal) =>
     request(`/contracts/${enc(contractId)}/chat`, { method: 'POST', body: { message }, signal }),
+
+  /** Stream a grounded reply and resolve with the saved question/answer pair. */
+  streamChat,
 
   clearChat: (contractId) => request(`/contracts/${enc(contractId)}/chat`, { method: 'DELETE' }),
 

@@ -68,6 +68,24 @@ async def chat(messages: list[dict], *, tools: list[dict] | None = None, **optio
         raise _friendly(exc) from exc
 
 
+async def chat_stream(messages: list[dict], **options: Any):
+    """Yield genuine text deltas from Groq's streamed chat completion."""
+    try:
+        stream = await _client().chat.completions.create(
+            model=settings.groq.model,
+            messages=messages,
+            stream=True,
+            max_completion_tokens=options.pop("max_tokens", None)
+            or settings.groq.chat_max_output_tokens,
+            **options,
+        )
+        async for chunk in stream:
+            if chunk.choices and (text := chunk.choices[0].delta.content):
+                yield text
+    except groq.APIError as exc:
+        raise _friendly(exc) from exc
+
+
 def strict_schema(model: type[BaseModel]) -> dict:
     """Pydantic's JSON schema, adjusted for Groq's strict mode.
 

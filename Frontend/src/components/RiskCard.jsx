@@ -21,12 +21,18 @@ import { cn } from '../lib/cn'
 export function RiskCard({ risk, open: controlledOpen, onToggle, defaultOpen = false, onLocate }) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen)
   const regionId = useId()
+  const rail = {
+    critical: 'border-l-red-500 dark:border-l-red-400',
+    high: 'border-l-orange-500 dark:border-l-orange-400',
+    medium: 'border-l-amber-500 dark:border-l-amber-400',
+    low: 'border-l-emerald-500 dark:border-l-emerald-400',
+  }[String(risk.severity ?? '').toLowerCase()] ?? 'border-l-stone-400 dark:border-l-stone-600'
 
   const open = controlledOpen ?? uncontrolledOpen
   const toggle = () => (onToggle ? onToggle() : setUncontrolledOpen((value) => !value))
 
   return (
-    <div className="rounded-lg border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
+    <div className={cn('rounded-lg border border-l-4 border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900', rail)}>
       <h3>
         <button
           type="button"

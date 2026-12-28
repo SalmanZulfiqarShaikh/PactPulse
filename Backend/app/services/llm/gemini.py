@@ -5,6 +5,7 @@ responses are retried with exponential backoff, while a real error (bad key,
 oversized input) fails straight away because retrying cannot help.
 """
 
+from collections.abc import AsyncIterator
 from functools import cache
 
 from google import genai
@@ -69,6 +70,26 @@ async def generate(
         return await _client().aio.models.generate_content(
             model=model or settings.gemini.model, contents=contents, config=config
         )
+    except errors.APIError as exc:
+        raise _friendly(exc) from exc
+    except TimeoutError as exc:
+        raise LLMError("Gemini did not respond in time. Try again.") from exc
+
+
+async def generate_stream(
+    contents: types.ContentListUnion,
+    config: types.GenerateContentConfig,
+    *,
+    model: str | None = None,
+) -> AsyncIterator[str]:
+    """Yield genuine Gemini text chunks from the asynchronous streaming API."""
+    try:
+        stream = await _client().aio.models.generate_content_stream(
+            model=model or settings.gemini.model, contents=contents, config=config
+        )
+        async for chunk in stream:
+            if chunk.text:
+                yield chunk.text
     except errors.APIError as exc:
         raise _friendly(exc) from exc
     except TimeoutError as exc:

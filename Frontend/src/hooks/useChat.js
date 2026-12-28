@@ -19,6 +19,8 @@ export function useChat(contractId) {
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState(null)
   const abortRef = useRef(null)
+  const streamAbortRef = useRef(null)
+  const sendingRef = useRef(false)
 
   const load = useCallback(
     async ({ silent = false } = {}) => {
@@ -46,9 +48,16 @@ export function useChat(contractId) {
   )
 
   useEffect(() => {
+    streamAbortRef.current?.abort()
+    sendingRef.current = false
+    setSending(false)
+    setSendError(null)
     setThread(null)
     load()
-    return () => abortRef.current?.abort()
+    return () => {
+      abortRef.current?.abort()
+      streamAbortRef.current?.abort()
+    }
   }, [load])
 
   const indexStatus = thread?.index_status ?? null
@@ -62,20 +71,54 @@ export function useChat(contractId) {
   const send = useCallback(
     async (text) => {
       const message = text.trim()
-      if (!message || sending) return false
+      if (!message || sendingRef.current) return false
 
       const pendingId = `pending-${Date.now()}`
-      const optimistic = { message_id: pendingId, role: 'user', content: message, citations: [], pending: true }
-      setThread((current) => ({ ...current, messages: [...(current?.messages ?? []), optimistic] }))
+      const pendingAnswerId = `${pendingId}-answer`
+      const optimistic = [
+        {
+          message_id: pendingId,
+          role: 'user',
+          content: message,
+          citations: [],
+          pending: true,
+        },
+        {
+          message_id: pendingAnswerId,
+          role: 'assistant',
+          content: '',
+          citations: [],
+          pending: true,
+          streaming: true,
+        },
+      ]
+      const controller = new AbortController()
+      streamAbortRef.current = controller
+      sendingRef.current = true
+      setThread((current) => ({ ...current, messages: [...(current?.messages ?? []), ...optimistic] }))
       setSending(true)
       setSendError(null)
 
       try {
-        const reply = await api.sendChat(contractId, message)
+        const reply = await api.streamChat(contractId, message, {
+          signal: controller.signal,
+          onToken: (token) => {
+            setThread((current) => ({
+              ...current,
+              messages: current.messages.map((item) =>
+                item.message_id === pendingAnswerId
+                  ? { ...item, content: item.content + token }
+                  : item,
+              ),
+            }))
+          },
+        })
         setThread((current) => ({
           ...current,
           messages: [
-            ...current.messages.filter((m) => m.message_id !== pendingId),
+            ...current.messages.filter(
+              (item) => item.message_id !== pendingId && item.message_id !== pendingAnswerId,
+            ),
             reply.question,
             reply.answer,
           ],
@@ -84,15 +127,19 @@ export function useChat(contractId) {
       } catch (requestError) {
         setThread((current) => ({
           ...current,
-          messages: current.messages.filter((m) => m.message_id !== pendingId),
+          messages: current.messages.filter(
+            (item) => item.message_id !== pendingId && item.message_id !== pendingAnswerId,
+          ),
         }))
-        setSendError(requestError)
+        if (requestError?.name !== 'AbortError') setSendError(requestError)
         return false
       } finally {
+        streamAbortRef.current = null
+        sendingRef.current = false
         setSending(false)
       }
     },
-    [contractId, sending],
+    [contractId],
   )
 
   const clear = useCallback(async () => {
@@ -114,6 +161,9 @@ export function useChat(contractId) {
     reload: load,
     send,
     sending,
+    streamStarted: Boolean(
+      thread?.messages.some((message) => message.streaming && message.content.length > 0),
+    ),
     sendError,
     clear,
     reindex,

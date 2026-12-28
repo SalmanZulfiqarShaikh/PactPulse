@@ -9,6 +9,7 @@ set, the same question is answered by Groq with the same tools.
 import json
 import logging
 import re
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
 from google.genai import types
@@ -16,7 +17,7 @@ from google.genai import types
 from Backend.app.core.config import settings
 from Backend.app.models.chat import ChatMessage, ChatRole, Citation
 from Backend.app.prompts.chat import DocumentInfo, system_prompt
-from Backend.app.services.llm import LLMError, generate, groq
+from Backend.app.services.llm import LLMError, generate, gemini, groq
 from Backend.app.services.rag import vector_store
 from Backend.app.services.rag.tools import GEMINI_DECLARATIONS, OPENAI_TOOLS, DocumentToolbox
 
@@ -123,6 +124,67 @@ async def _ask_gemini(
     return _finish(response.text, toolbox, calls_made, "Gemini")
 
 
+async def _gemini_final_stream(
+    contents: list[types.Content],
+    toolbox: DocumentToolbox,
+    calls_made: int,
+    system: str,
+) -> AsyncIterator[str | AgentAnswer]:
+    parts: list[str] = []
+    async for token in gemini.generate_stream(
+        contents,
+        _gemini_config(system, with_tools=False),
+        model=settings.gemini.chat_model,
+    ):
+        if token:
+            parts.append(token)
+            yield token
+    if not parts:
+        raise LLMError("Gemini returned no text for the final answer.")
+    yield _finish("".join(parts), toolbox, calls_made, "Gemini")
+
+
+async def _ask_gemini_stream(
+    question: str, history: list[ChatMessage], toolbox: DocumentToolbox, system: str
+) -> AsyncIterator[str | AgentAnswer]:
+    contents = [
+        types.Content(
+            role="user" if message.role == ChatRole.USER else "model",
+            parts=[types.Part.from_text(text=message.content)],
+        )
+        for message in history
+    ]
+    contents.append(types.Content(role="user", parts=[types.Part.from_text(text=question)]))
+    calls_made = 0
+
+    for _ in range(settings.rag.agent_max_steps):
+        response = await generate(
+            contents, _gemini_config(system, with_tools=True), model=settings.gemini.chat_model
+        )
+        calls = response.function_calls or []
+        if not calls:
+            async for event in _gemini_final_stream(contents, toolbox, calls_made, system):
+                yield event
+            return
+
+        contents.append(response.candidates[0].content)
+        results = []
+        for call in calls:
+            calls_made += 1
+            logger.info("Chat tool (Gemini): %s %s", call.name, dict(call.args or {}))
+            output = await toolbox.call(call.name, dict(call.args or {}))
+            results.append(
+                types.Part.from_function_response(
+                    name=call.name, response={"result": _as_json(output)}
+                )
+            )
+        contents.append(types.Content(role="user", parts=results))
+
+    contents.append(types.Content(role="user", parts=[types.Part.from_text(text=_WRAP_UP)]))
+    async for event in _gemini_final_stream(contents, toolbox, calls_made, system):
+        yield event
+
+
 # --- Groq (OpenAI chat-completions format) -----------------------------------
 
 
@@ -205,6 +267,75 @@ async def _ask_groq(
     return _finish(completion.choices[0].message.content, toolbox, calls_made, "Groq")
 
 
+async def _groq_final_stream(
+    messages: list[dict], toolbox: DocumentToolbox, calls_made: int
+) -> AsyncIterator[str | AgentAnswer]:
+    cfg = settings.groq
+    _fit_budget(messages, cfg.chat_budget_chars)
+    parts: list[str] = []
+    async for token in groq.chat_stream(
+        _for_api(messages), temperature=0.2, max_tokens=cfg.chat_max_output_tokens
+    ):
+        if token:
+            parts.append(token)
+            yield token
+    if not parts:
+        raise LLMError("Groq returned no text for the final answer.")
+    yield _finish("".join(parts), toolbox, calls_made, "Groq")
+
+
+async def _ask_groq_stream(
+    question: str, history: list[ChatMessage], toolbox: DocumentToolbox, system: str
+) -> AsyncIterator[str | AgentAnswer]:
+    cfg = settings.groq
+    toolbox.compact(results=cfg.chat_search_results, passage_chars=cfg.chat_passage_chars)
+    recent = history[-cfg.chat_history_messages :] if cfg.chat_history_messages else []
+    messages: list[dict] = [{"role": "system", "content": system}]
+    messages += [{"role": message.role.value, "content": message.content} for message in recent]
+    messages.append({"role": "user", "content": question, "is_question": True})
+    calls_made = 0
+
+    async def call_groq(**options):
+        _fit_budget(messages, cfg.chat_budget_chars)
+        return await groq.chat(
+            _for_api(messages),
+            temperature=0.2,
+            max_tokens=cfg.chat_max_output_tokens,
+            **options,
+        )
+
+    for _ in range(settings.rag.agent_max_steps):
+        completion = await call_groq(tools=OPENAI_TOOLS)
+        message = completion.choices[0].message
+        if not message.tool_calls:
+            async for event in _groq_final_stream(messages, toolbox, calls_made):
+                yield event
+            return
+
+        messages.append(
+            {
+                "role": "assistant",
+                "content": message.content or "",
+                "tool_calls": [call.model_dump() for call in message.tool_calls],
+            }
+        )
+        for call in message.tool_calls:
+            calls_made += 1
+            try:
+                args = json.loads(call.function.arguments or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            logger.info("Chat tool (Groq): %s %s", call.function.name, args)
+            output = await toolbox.call(call.function.name, args)
+            messages.append(
+                {"role": "tool", "tool_call_id": call.id, "content": json.dumps(_as_json(output))}
+            )
+
+    messages.append({"role": "user", "content": _WRAP_UP})
+    async for event in _groq_final_stream(messages, toolbox, calls_made):
+        yield event
+
+
 # --- Entry point ---------------------------------------------------------------
 
 
@@ -228,6 +359,51 @@ async def answer_question(
 
     logger.warning("No model could answer (%s); replying with search results only.", failure)
     return await _search_only_answer(question, toolbox, failure)
+
+
+async def answer_question_stream(
+    question: str,
+    history: list[ChatMessage],
+    toolbox: DocumentToolbox,
+    document: DocumentInfo,
+) -> AsyncIterator[str | AgentAnswer]:
+    """Stream a final answer after the existing tool-selection loop completes.
+
+    Tool calls remain non-streamed so their arguments and results are complete
+    before execution. The terminal answer uses each provider's real streaming
+    API. A provider fallback is safe only before any answer text was sent.
+    """
+    system = system_prompt(document, passages=len(toolbox.passages))
+    gemini_started = False
+    try:
+        async for event in _ask_gemini_stream(question, history, toolbox, system):
+            if isinstance(event, str) and event:
+                gemini_started = True
+            yield event
+        return
+    except LLMError as gemini_error:
+        if gemini_started:
+            raise
+        failure = gemini_error
+
+    if groq.available():
+        logger.warning("Gemini chat failed (%s); streaming with Groq.", failure)
+        groq_started = False
+        try:
+            async for event in _ask_groq_stream(question, history, toolbox, system):
+                if isinstance(event, str) and event:
+                    groq_started = True
+                yield event
+            return
+        except LLMError as groq_error:
+            if groq_started:
+                raise
+            failure = LLMError(f"Gemini: {failure} | Groq: {groq_error}")
+
+    logger.warning("No model could stream an answer (%s); replying with search results only.", failure)
+    answer = await _search_only_answer(question, toolbox, failure)
+    yield answer.text
+    yield answer
 
 
 # --- Last resort: retrieval without a model -----------------------------------

@@ -1,5 +1,6 @@
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { Bot } from 'lucide-react'
 
 import { cn } from '../../lib/cn'
 
@@ -53,57 +54,78 @@ export function ChatMessage({ message, onLocate }) {
   }
 
   return (
-    <div className="max-w-full">
-      {message.search_only && (
-        <p className="mb-1.5 inline-flex rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-          AI unavailable · search results only
-        </p>
-      )}
-      <div className={PROSE}>
-        <Markdown
-          remarkPlugins={[remarkGfm]}
-          components={{
-            a: ({ href, children }) => {
-              const match = href?.match(/^#passage-(\d+)$/)
-              if (match) {
-                const number = Number(match[1])
-                return <CitationChip number={number} onClick={() => locate(number)} />
-              }
-              return (
-                <a href={href} target="_blank" rel="noreferrer" className="underline">
-                  {children}
-                </a>
-              )
-            },
-          }}
-        >
-          {linkCitations(message.content)}
-        </Markdown>
-      </div>
+    <div className="flex max-w-full items-start gap-2.5">
+      <span
+        className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-accent-200 bg-accent-50 text-accent-700 dark:border-accent-900 dark:bg-accent-950/60 dark:text-accent-300"
+        aria-hidden="true"
+      >
+        <Bot className="h-4 w-4" />
+      </span>
+      <div className="min-w-0 flex-1 rounded-xl rounded-tl-sm border border-stone-200 bg-stone-50/80 px-3.5 py-3 dark:border-stone-800 dark:bg-stone-950/50">
+        {message.search_only && (
+          <p className="mb-1.5 inline-flex rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+            AI unavailable · search results only
+          </p>
+        )}
+        {message.content ? (
+          <div className={PROSE}>
+            <Markdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                a: ({ href, children }) => {
+                  const match = href?.match(/^#passage-(\d+)$/)
+                  if (match) {
+                    const number = Number(match[1])
+                    return <CitationChip number={number} onClick={() => locate(number)} />
+                  }
+                  return (
+                    <a href={href} target="_blank" rel="noreferrer" className="underline">
+                      {children}
+                    </a>
+                  )
+                },
+              }}
+            >
+              {linkCitations(message.content)}
+            </Markdown>
+          </div>
+        ) : (
+          message.streaming && (
+            <span
+              className="inline-flex items-center gap-1 py-1"
+              aria-label="Waiting for the first response token"
+            >
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-stone-400" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-stone-400 [animation-delay:150ms]" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-stone-400 [animation-delay:300ms]" />
+            </span>
+          )
+        )}
 
-      {citations.length > 0 && (
-        <details className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-          <summary className="cursor-pointer select-none">
-            {citations.length} {citations.length === 1 ? 'source' : 'sources'}
-          </summary>
-          <ul className="mt-1.5 space-y-1.5">
-            {citations.map((citation) => (
-              <li key={citation.passage}>
-                <button
-                  type="button"
-                  onClick={() => locate(citation.passage)}
-                  className="w-full rounded-md border border-stone-200 px-2.5 py-1.5 text-left hover:bg-stone-50 dark:border-stone-800 dark:hover:bg-stone-800/60"
-                >
-                  <span className="font-semibold text-stone-700 dark:text-stone-300">
-                    Passage {citation.passage}
-                  </span>{' '}
-                  <span className="line-clamp-2">{citation.text}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+        {citations.length > 0 && (
+          <details className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+            <summary className="cursor-pointer select-none">
+              {citations.length} {citations.length === 1 ? 'source' : 'sources'}
+            </summary>
+            <ul className="mt-1.5 space-y-1.5">
+              {citations.map((citation) => (
+                <li key={citation.passage}>
+                  <button
+                    type="button"
+                    onClick={() => locate(citation.passage)}
+                    className="w-full rounded-md border border-stone-200 px-2.5 py-1.5 text-left hover:bg-stone-50 dark:border-stone-800 dark:hover:bg-stone-800/60"
+                  >
+                    <span className="font-semibold text-stone-700 dark:text-stone-300">
+                      Passage {citation.passage}
+                    </span>{' '}
+                    <span className="line-clamp-2">{citation.text}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
     </div>
   )
 }

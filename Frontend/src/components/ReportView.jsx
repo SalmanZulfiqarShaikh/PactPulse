@@ -206,7 +206,7 @@ export function ReportView({
 
       <Card>
         <CardBody>
-          <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
+          <dl className="grid gap-x-6 gap-y-4 rounded-lg bg-stone-50/80 p-4 sm:grid-cols-2 lg:grid-cols-4 dark:bg-stone-950/50">
             <Fact label="Contract type">{report.contractType || 'Not stated'}</Fact>
 
             <Fact label="Parties">
