@@ -92,9 +92,9 @@ export const FAQS = [
 
 export const AUTHOR = {
   name: 'Salman Zulfiqar Shaikh',
-  site: 'https://www.salmanzulfi.dev',
+  site: 'https://www.salmanzulfiqar.com',
   links: [
-    { label: 'Website', href: 'https://www.salmanzulfi.dev' },
+    { label: 'Website', href: 'https://www.salmanzulfiqar.com' },
     { label: 'GitHub', href: 'https://www.github.com/SalmanZulfiqarShaikh' },
     { label: 'LinkedIn', href: 'https://www.linkedin.com/in/SalmanZulfiqarShaikh' },
   ],
