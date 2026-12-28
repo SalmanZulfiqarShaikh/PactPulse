@@ -28,7 +28,7 @@ class Contract(BaseModel):
     contract_id: str
     # Every query filters on this, so a contract is invisible to other accounts.
     owner_id: str
-    filename: str = Field(description="Name the file is stored under on disk")
+    filename: str = Field(description="Original uploaded filename retained as metadata")
     originalname: str
     content_type: str | None = None
     size_bytes: int

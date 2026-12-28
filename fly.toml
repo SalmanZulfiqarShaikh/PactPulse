@@ -12,7 +12,6 @@ primary_region = "sin"   # Singapore. Pick the region closest to your MongoDB At
   FRONTEND_ORIGIN = "https://pactpulse.fly.dev"
   CORS_ORIGINS = "https://pactpulse.fly.dev"
   CLIENT_IP_HEADER = "Fly-Client-IP"
-  UPLOAD_DIR = "/data/uploads"
   QDRANT_PATH = "/data/qdrant"
   MONGODB_DB_NAME = "pact_pulse"
 

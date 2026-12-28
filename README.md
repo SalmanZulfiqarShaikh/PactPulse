@@ -180,9 +180,11 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 ## Deploy to Fly.io
 
-One Fly app serves both the API and the built frontend. MongoDB runs on Atlas. Uploaded files and
-the vector index live on a 1 GB Fly volume, and the embedding model is baked into the image. The
-machine stops when idle and wakes on the next request, so a demo costs close to nothing.
+One Fly app serves both the API and the built frontend. MongoDB runs on Atlas. Uploaded originals
+are processed in memory and discarded after extraction; extracted text, reports, and chat history
+live in MongoDB. The Qdrant vector index lives on a 1 GB Fly volume, and the embedding model is
+baked into the image. The machine stops when idle and wakes on the next request, so a demo costs
+close to nothing.
 
 **On Windows**, fill in `Backend/.env` and run:
 

@@ -1,10 +1,8 @@
 """Uploading, listing, reading and deleting contracts."""
 
-import logging
 import uuid
 from pathlib import Path
 
-import anyio
 from fastapi import UploadFile
 
 from Backend.app.core.clock import iso_now
@@ -15,8 +13,6 @@ from Backend.app.repositories import AnalysisRepository, ChatRepository, Contrac
 from Backend.app.schemas.contract import ContractList, ContractPreview, ContractSummary
 from Backend.app.services.documents import DocumentParseError, extract_document
 from Backend.app.services.rag import vector_store
-
-logger = logging.getLogger(__name__)
 
 _READ_CHUNK = 1024 * 1024
 _PREVIEW_CHARS = 500
@@ -34,11 +30,6 @@ async def read_limited(file: UploadFile, max_bytes: int) -> bytes:
     return bytes(data)
 
 
-def _safe_stem(filename: str) -> str:
-    stem = Path(filename).stem
-    return "".join(c if c.isalnum() or c in "-_ " else "_" for c in stem)[:80] or "contract"
-
-
 class ContractService:
     def __init__(self) -> None:
         self.contracts = ContractRepository()
@@ -47,43 +38,44 @@ class ContractService:
 
     async def upload(self, file: UploadFile, owner_id: str) -> Contract:
         cfg = settings.upload
-        original_name = file.filename or ""
-        suffix = Path(original_name).suffix.lower()
-        if suffix not in cfg.allowed_extensions:
-            raise BadRequestError(
-                f"Invalid file type '{suffix or original_name}'. "
-                f"Allowed types: {cfg.allowed_label}."
-            )
-
-        data = await read_limited(file, cfg.max_file_size)
-        if not data:
-            raise BadRequestError("The uploaded file is empty.")
-
         try:
+            original_name = file.filename or ""
+            suffix = Path(original_name).suffix.lower()
+            if suffix not in cfg.allowed_extensions:
+                raise BadRequestError(
+                    f"Invalid file type '{suffix or original_name}'. "
+                    f"Allowed types: {cfg.allowed_label}."
+                )
+
+            # UploadFile may be backed by a SpooledTemporaryFile. Read it into
+            # bounded memory and always close it below, including error paths.
+            data = await read_limited(file, cfg.max_file_size)
+            if not data:
+                raise BadRequestError("The uploaded file is empty.")
+
             document = await extract_document(original_name, data)
         except DocumentParseError as exc:
             raise BadRequestError(str(exc)) from exc
-
-        contract_id = uuid.uuid4().hex
-        stored_name = f"{_safe_stem(original_name)}_{contract_id}{suffix}"
-        await anyio.Path(cfg.upload_dir).mkdir(parents=True, exist_ok=True)
-        await anyio.Path(cfg.upload_dir / stored_name).write_bytes(data)
-
-        contract = Contract(
-            contract_id=contract_id,
-            owner_id=owner_id,
-            filename=stored_name,
-            originalname=original_name,
-            content_type=file.content_type,
-            size_bytes=len(data),
-            upload_date=iso_now(),
-            text_content=document.text,
-            text_source=document.source,
-            page_count=document.page_count,
-            word_count=document.word_count,
-        )
-        await self.contracts.insert(contract)
-        return contract
+        else:
+            contract = Contract(
+                contract_id=uuid.uuid4().hex,
+                owner_id=owner_id,
+                # Keep the submitted name as metadata. Original bytes are not
+                # written to persistent storage.
+                filename=original_name,
+                originalname=original_name,
+                content_type=file.content_type,
+                size_bytes=len(data),
+                upload_date=iso_now(),
+                text_content=document.text,
+                text_source=document.source,
+                page_count=document.page_count,
+                word_count=document.word_count,
+            )
+            await self.contracts.insert(contract)
+            return contract
+        finally:
+            await file.close()
 
     async def list(self, owner_id: str, **filters) -> ContractList:
         rows, total = await self.contracts.search(owner_id, **filters)
@@ -114,20 +106,14 @@ class ContractService:
         )
 
     async def delete(self, contract_id: str, owner_id: str) -> None:
-        """Delete the contract, its analysis, chat, vectors and stored file."""
+        """Delete the contract, its analysis, chat history, and vectors."""
         contract = await self.contracts.get(contract_id, owner_id, with_text=False)
         if contract is None:
             raise NotFoundError("Contract not found.")
 
-        await self.contracts.delete(contract_id, owner_id)
+        # Delete vectors and dependent records first. Keep the contract record
+        # until these succeed so a failed deletion can be retried by the owner.
+        await vector_store.delete_document(contract_id, owner_id)
         await self.analyses.delete(contract_id, owner_id)
         await self.chats.clear(contract_id, owner_id)
-        await vector_store.delete_document(contract_id, owner_id)
-
-        if filename := contract.get("filename"):
-            # .name strips any path, so a stored value cannot escape the folder.
-            path = anyio.Path(settings.upload.upload_dir / Path(filename).name)
-            try:
-                await path.unlink(missing_ok=True)
-            except OSError as exc:
-                logger.warning("Could not delete stored file for %s: %s", contract_id, exc)
+        await self.contracts.delete(contract_id, owner_id)

@@ -342,7 +342,7 @@ export const api = {
   getSummary: (contractId, signal) =>
     request(`/contracts/${enc(contractId)}/summary`, { signal }),
 
-  /** Irreversible: the contract, its analysis and the stored file all go. */
+  /** Irreversible: the contract, its extracted text, analysis and chat all go. */
   deleteContract: (contractId) =>
     request(`/contracts/${enc(contractId)}`, { method: 'DELETE' }),
 

@@ -125,7 +125,6 @@ class AnalysisSettings(BaseSettings):
 class UploadSettings(BaseSettings):
     model_config = _config()
 
-    upload_dir: Path = BACKEND_DIR / "uploads"
     max_file_size: int = 10 * 1024 * 1024
     allowed_extensions: frozenset[str] = frozenset({".pdf", ".docx", ".txt"})
     # A PDF averaging fewer extractable characters per page than this is

@@ -60,6 +60,6 @@ async def get_contract(contract_id: str, user: CurrentUser):
 
 @router.delete("/{contract_id}", response_model=DeleteResponse)
 async def delete_contract(contract_id: str, user: CurrentUser):
-    """Irreversible: the contract, its analysis, chat history, vectors and file."""
+    """Irreversible: the contract, its analysis, chat history, and vectors."""
     await ContractService().delete(contract_id, user.user_id)
     return DeleteResponse(contract_id=contract_id)

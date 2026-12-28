@@ -22,7 +22,6 @@ logging.basicConfig(level=logging.INFO)
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     settings.validate()
-    settings.upload.upload_dir.mkdir(parents=True, exist_ok=True)
     await connect_mongo()
     yield
     await vector_store.close()

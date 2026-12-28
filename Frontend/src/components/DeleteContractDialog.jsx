@@ -7,7 +7,8 @@ import { api } from '../api/client'
 
 /**
  * Confirms an irreversible delete. The contract record, its analysis and the
- * stored file all go, so this deliberately does not offer an undo.
+ * extracted text, report, chat history, and vectors all go, so this deliberately
+ * does not offer an undo.
  */
 export function DeleteContractDialog({ contract, onClose, onDeleted }) {
   const [deleting, setDeleting] = useState(false)
@@ -40,7 +41,7 @@ export function DeleteContractDialog({ contract, onClose, onDeleted }) {
       open={open}
       onClose={deleting ? undefined : onClose}
       title="Delete this contract?"
-      description="This removes the contract, its analysis report and the stored file. It cannot be undone."
+      description="This removes the contract text, its analysis report and chat history. It cannot be undone."
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={deleting}>
